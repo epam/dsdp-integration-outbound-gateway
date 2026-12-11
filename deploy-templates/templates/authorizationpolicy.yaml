@@ -1,0 +1,26 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ include "integration-outbound-gateway.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "integration-outbound-gateway.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "integration-outbound-gateway.selectorLabels" . | nindent 6 }}
+  rules:
+    - from:
+        - source:
+            notRequestPrincipals:
+              - '*'
+      to:
+        - operation:
+            notPaths:
+              {{- if eq .Values.global.deploymentMode "development" }}
+              - /actuator/*
+              {{- else }}
+              - /actuator/health*
+              - /actuator/prometheus*
+              {{- end }}
+  action: DENY

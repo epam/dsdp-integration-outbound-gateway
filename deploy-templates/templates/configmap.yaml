@@ -1,0 +1,90 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "integration-outbound-gateway.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "integration-outbound-gateway.labels" . | nindent 4 }}
+data:
+  application.yaml: |-
+    server:
+      port: {{ .Values.container.port }}
+      {{- with .Values.config.server }}
+      {{- toYaml . | nindent 6 }}
+      {{- end }}
+
+    management:
+    {{- if eq .Values.global.deploymentMode "development" }}
+      endpoints:
+        web:
+          exposure:
+            include: "*"
+    {{- else }}
+      endpoints:
+        web:
+          exposure:
+            include: "health,prometheus"
+    {{- end }}
+      endpoint:
+        health:
+          probes:
+            enabled: true
+      health:
+        livenessstate:
+          enabled: true
+        readinessstate:
+          enabled: true
+
+    digital-bridge:
+      proxy:
+        base-url: {{ .Values.digitalBridge.url }}
+      credentials:
+        token: ${DIGITAL_BRIDGE_TOKEN}
+      {{- with .Values.config.resilience }}
+      resilience:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+
+    {{- if or .Values.s3.url .Values.config.forwardedHeaders }}
+
+    gateway:
+      {{- if .Values.s3.url }}
+      route-storage:
+        endpoint: ${S3_HOST}
+        bucket: ${S3_BUCKET_NAME}
+        protocol: {{ if .Values.s3.certificateAuthority.private }}${S3_TRANSPORT_PROTOCOL}{{ else }}http{{ end }}
+        access-key: ${AWS_ACCESS_KEY_ID}
+        secret-key: ${AWS_SECRET_ACCESS_KEY}
+      {{- end }}
+      {{- with .Values.config.forwardedHeaders }}
+      forwarded-headers:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+    {{- if and .Values.s3.url .Values.s3.certificateAuthority.private }}
+
+    spring:
+      ssl:
+        bundle:
+          pem:
+            route-storage:
+              truststore:
+                certificate: ${AWS_CA_BUNDLE:}
+    {{- end }}
+
+    audit:
+      kafka:
+        bootstrap: {{ .Values.kafka.bootstrapServers }}
+        topic: {{ .Values.clusterName }}-{{ .Release.Namespace }}-audit-events
+        schema-registry:
+          url: {{ .Values.config.audit.kafka.schemaRegistryUrl }}
+          ssl:
+            enabled: {{ .Values.kafka.ssl.enabled }}
+            keystore-certificate: ${SCHEMA_REGISTRY_KEYSTORE_CERTIFICATE}
+            keystore-key: ${SCHEMA_REGISTRY_KEYSTORE_KEY}
+            truststore-certificate: ${SCHEMA_REGISTRY_CLUSTER_TRUSTSTORE}
+        ssl:
+          enabled: {{ .Values.kafka.ssl.enabled }}
+          keystore-certificate: ${KAFKA_USER_KEYSTORE_CERTIFICATE}
+          keystore-key: ${KAFKA_USER_KEYSTORE_KEY}
+          truststore-certificate: ${KAFKA_CLUSTER_TRUSTSTORE}

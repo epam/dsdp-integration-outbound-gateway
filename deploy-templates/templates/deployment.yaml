@@ -1,0 +1,239 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "integration-outbound-gateway.fullname" . }}
+  annotations:
+    configmap.reloader.stakater.com/reload: '{{ include "integration-outbound-gateway.fullname" . }}'
+  labels:
+    {{- include "integration-outbound-gateway.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels:
+      {{- include "integration-outbound-gateway.selectorLabels" . | nindent 6 }}
+  strategy:
+    type: {{ .Values.global.deploymentStrategy | default "Recreate" }}
+  template:
+    metadata:
+      annotations:
+        {{- if .Values.istio.sidecar.enabled }}
+        sidecar.istio.io/inject: "true"
+        traffic.sidecar.istio.io/excludeOutboundPorts: '{{ .Values.extraTrafficExcludeOutboundPorts }}'
+        sidecar.istio.io/logLevel: {{ .Values.logLevel | default "info" | lower | quote }}
+        sidecar.istio.io/agentLogLevel: {{ printf "all:%s" (.Values.logLevel | default "info" | lower) | quote }}
+        {{- if .Values.istio.sidecar.requestsLimitsEnabled }}
+        {{- include "integration-outbound-gateway.istioResources" . | nindent 8 }}
+        {{- else }}
+        inject.istio.io/templates: 'sidecar,emptyRequestsLimits'
+        {{- end }}
+        {{- end }}
+        {{- range $key, $value := .Values.podAnnotations }}
+        {{ $key }}: {{ $value | quote }}
+        {{- end }}
+      labels:
+        {{- include "integration-outbound-gateway.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "integration-outbound-gateway.serviceAccountName" . }}
+      {{- if .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range .Values.global.imagePullSecrets }}
+        - name: {{ . }}
+        {{- end }}
+      {{- else if .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- range .Values.image.pullSecrets }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      automountServiceAccountToken: {{ .Values.automountServiceAccountToken }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      schedulerName: {{ .Values.schedulerName }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      dnsPolicy: {{ .Values.dnsPolicy }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      initContainers:
+      {{- with .Values.extraInitContainers }}
+        {{- tpl . $ | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ include "integration-outbound-gateway.name" . }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}{{ if .Values.image.digest }}@{{ .Values.image.digest }}{{ end }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.lifecycleHooks }}
+          lifecycle:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.container.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            {{- with .Values.container.extraEnvVars }}
+              {{- tpl . $ | nindent 12 }}
+            {{- end }}
+            {{- if .Values.logLevel }}
+            {{- if has (.Values.logLevel | lower) (list "warn" "error") }}
+            - name: SPRING_MAIN_BANNER_MODE
+              value: 'off'
+            - name: OTEL_JAVAAGENT_LOGGING
+              value: application
+            {{- end }}
+            - name: LOGGING_LEVEL_ROOT
+              value: {{ .Values.logLevel | upper | quote }}
+            {{- end }}
+            - name: SPRING_CONFIG_ADDITIONAL_LOCATION
+              value: 'file:/app/config/application.yaml'
+            {{- if eq .Values.global.deploymentMode "development" }}
+            - name: SPRING_PROFILES_ACTIVE
+              value: 'development'
+            {{- end }}
+            - name: DIGITAL_BRIDGE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.digitalBridge.credentials.secretName }}
+                  key: token
+            {{- if .Values.s3.url }}
+            {{- if .Values.s3.certificateAuthority.private }}
+            - name: AWS_CA_BUNDLE
+              value: "{{ .Values.s3.certificateAuthority.secret.mountPath }}/ca.crt"
+            {{- end }}
+            - name: S3_HOST
+              value: {{ .Values.s3.url | quote }}
+            - name: S3_BUCKET_NAME
+              value: {{ include "s3.bucketName" . }}
+            - name: S3_TRANSPORT_PROTOCOL
+              value: {{ (urlParse .Values.s3.url).scheme }}
+            {{- end }}
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.mongodb.integrationSecretName }}
+                  key: host
+            - name: DB_NAME
+              value: {{ include "database.name" . }}
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  key: {{ .Values.mongodb.appSecretKeys.username }}
+                  name: {{ .Values.mongodb.appSecretName }}
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  key: {{ .Values.mongodb.appSecretKeys.password }}
+                  name: {{ .Values.mongodb.appSecretName }}
+            - name: DB_SSL_CA_PATH
+              value: {{ printf "%s/ca.crt" .Values.mongodb.ssl.mountPath | quote }}
+            - name: DB_SSL_CERT_PATH
+              value: {{ printf "%s/client.crt" .Values.mongodb.ssl.mountPath | quote }}
+            - name: DB_SSL_KEY_PATH
+              value: {{ printf "%s/client.key" .Values.mongodb.ssl.mountPath | quote }}
+            - name: KAFKA_USER_KEYSTORE_CERTIFICATE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ if .Values.certificate.kafka.enabled }}{{ include "integration-outbound-gateway.certificate.kafkaSecretName" . }}{{ else }}{{ .Values.kafka.secretName }}{{ end }}
+                  key: {{ if .Values.certificate.kafka.enabled }}tls.crt{{ else }}user.crt{{ end }}
+            - name: KAFKA_USER_KEYSTORE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ if .Values.certificate.kafka.enabled }}{{ include "integration-outbound-gateway.certificate.kafkaSecretName" . }}{{ else }}{{ .Values.kafka.secretName }}{{ end }}
+                  key: {{ if .Values.certificate.kafka.enabled }}tls.key{{ else }}user.key{{ end }}
+            - name: KAFKA_CLUSTER_TRUSTSTORE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ if .Values.certificate.kafka.enabled }}{{ include "integration-outbound-gateway.certificate.kafkaSecretName" . }}{{ else }}{{ .Values.kafka.secretName }}{{ end }}
+                  key: ca.crt
+            - name: SCHEMA_REGISTRY_KEYSTORE_CERTIFICATE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ if .Values.certificate.kafka.enabled }}{{ include "integration-outbound-gateway.certificate.kafkaSecretName" . }}{{ else }}{{ .Values.kafka.schemaRegistrySecretName }}{{ end }}
+                  key: {{ if .Values.certificate.kafka.enabled }}tls.crt{{ else }}user.crt{{ end }}
+            - name: SCHEMA_REGISTRY_KEYSTORE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ if .Values.certificate.kafka.enabled }}{{ include "integration-outbound-gateway.certificate.kafkaSecretName" . }}{{ else }}{{ .Values.kafka.schemaRegistrySecretName }}{{ end }}
+                  key: {{ if .Values.certificate.kafka.enabled }}tls.key{{ else }}user.key{{ end }}
+            - name: SCHEMA_REGISTRY_CLUSTER_TRUSTSTORE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ if .Values.certificate.kafka.enabled }}{{ include "integration-outbound-gateway.certificate.kafkaSecretName" . }}{{ else }}{{ .Values.kafka.schemaRegistrySecretName }}{{ end }}
+                  key: ca.crt
+          {{- if .Values.s3.url }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.s3.bucketName }}
+          {{- end }}
+          {{- with .Values.container.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: api
+              containerPort: {{ .Values.container.port }}
+              protocol: TCP
+          {{- with .Values.container.startupProbe }}
+          startupProbe:
+            {{- tpl . $ | nindent 12 }}
+          {{- end }}
+          {{- with .Values.container.livenessProbe }}
+          livenessProbe:
+            {{- tpl . $ | nindent 12 }}
+          {{- end }}
+          {{- with .Values.container.readinessProbe }}
+          readinessProbe:
+            {{- tpl . $ | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: mongodb-ssl
+              mountPath: {{ .Values.mongodb.ssl.mountPath | quote }}
+              readOnly: true
+            {{- with .Values.container.extraVolumeMounts }}
+              {{- tpl . $ | nindent 12 }}
+            {{- end }}
+            - name: {{ include "integration-outbound-gateway.name" . }}
+              mountPath: /app/config
+              readOnly: true
+            {{- if and .Values.s3.url .Values.s3.certificateAuthority.private }}
+            - name: s3-cert
+              mountPath: {{ .Values.s3.certificateAuthority.secret.mountPath }}
+              readOnly: true
+            {{- end }}
+      volumes:
+        # mTLS-only: the app has no connection without a client certificate.
+        - name: mongodb-ssl
+          secret:
+            secretName: {{ if .Values.certificate.mongodb.enabled }}{{ include "integration-outbound-gateway.certificate.mongodbSecretName" . }}{{ else }}{{ .Values.mongodb.integrationSecretName }}{{ end }}
+            items:
+              - key: {{ if .Values.certificate.mongodb.enabled }}ca.crt{{ else }}cacert{{ end }}
+                path: ca.crt
+              - key: {{ if .Values.certificate.mongodb.enabled }}tls.crt{{ else }}cert{{ end }}
+                path: client.crt
+              - key: {{ if .Values.certificate.mongodb.enabled }}tls.key{{ else }}key{{ end }}
+                path: client.key
+        {{- with .Values.container.extraVolumes }}
+          {{- tpl . $ | nindent 8 }}
+        {{- end }}
+        - name: {{ include "integration-outbound-gateway.name" . }}
+          configMap:
+            name: {{ include "integration-outbound-gateway.fullname" . }}
+        {{- if and .Values.s3.url .Values.s3.certificateAuthority.private }}
+        - name: s3-cert
+          secret:
+            secretName: {{ .Values.s3.certificateAuthority.secret.name }}
+            items:
+              - key: {{ .Values.s3.certificateAuthority.secret.key }}
+                path: ca.crt
+        {{- end }}

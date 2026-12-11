@@ -1,0 +1,2 @@
+outbound-gateway:
+  base-url: http://localhost:9562

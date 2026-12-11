@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.epam.digital.data.platform</groupId>
+    <artifactId>integration-outbound-gateway</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>integration-outbound-gateway-core</artifactId>
+  <packaging>jar</packaging>
+
+  <description>
+    Default implementations, @ConditionalOnMissingBean: the Camel dispatch engine, the
+    in-process OutboundRouteInvoker, the authMode/token-retention mechanism, the
+    filesystem-backed RouteProvider default, and MongoExternalContextStore (writes the
+    provider-correlation record, via this module's own local ExternalContextStore/
+    ExternalContextDocument/ExternalContextRepository -- no dependency on
+    integration-inbound-gateway at all, neither its API nor its engine; both gateways
+    integrate with the same backing MongoDB collection independently). A country overrides
+    only the beans it needs to.
+  </description>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.epam.digital.data.platform</groupId>
+      <artifactId>integration-outbound-gateway-api</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-autoconfigure</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-data-mongodb</artifactId>
+    </dependency>
+    <dependency>
+      <!-- Both RegistryGatewayRoute/RemoteInvokeRoute's internal direct: dispatch and every
+           YAML-loaded registry/service route's own direct: endpoint need this on the
+           classpath; camel-platform-http-starter alone does not transitively pull it. -->
+      <groupId>org.apache.camel.springboot</groupId>
+      <artifactId>camel-direct-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.camel.springboot</groupId>
+      <artifactId>camel-platform-http-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.camel.springboot</groupId>
+      <artifactId>camel-yaml-dsl-starter</artifactId>
+    </dependency>
+    <dependency>
+      <!-- Simple-language OGNL (e.g. ${variable.ctx[voen]}, ${body.field}) resolves through the
+           "bean" language; without this jar such a route fails with "No language could be found
+           for: bean". -->
+      <groupId>org.apache.camel.springboot</groupId>
+      <artifactId>camel-bean-starter</artifactId>
+    </dependency>
+    <dependency>
+      <!-- "groovy:" expressions in YAML routes (transform/setBody/filter ...). -->
+      <groupId>org.apache.camel.springboot</groupId>
+      <artifactId>camel-groovy-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.camel.springboot</groupId>
+      <artifactId>camel-http-starter</artifactId>
+    </dependency>
+    <dependency>
+      <!-- circuitBreaker() EIP of the resilient-call route. -->
+      <groupId>org.apache.camel.springboot</groupId>
+      <artifactId>camel-resilience4j-starter</artifactId>
+    </dependency>
+    <dependency>
+      <!-- Retry and TimeLimiter of the resilient-call route (not part of the Camel EIP). -->
+      <groupId>io.github.resilience4j</groupId>
+      <artifactId>resilience4j-retry</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.github.resilience4j</groupId>
+      <artifactId>resilience4j-timelimiter</artifactId>
+    </dependency>
+    <dependency>
+      <!-- JSON <-> Map (de)serialization for RemoteInvokeRoute's request/response body.
+           jackson3, not jackson2: camel-jackson3-starter + tools.jackson.core:jackson-databind
+           as Spring Boot 4's native JSON stack, not the legacy Jackson 2 compat path. -->
+      <groupId>org.apache.camel.springboot</groupId>
+      <artifactId>camel-jackson3-starter</artifactId>
+    </dependency>
+    <dependency>
+      <!-- S3-compatible route storage (S3RouteProvider): the Camel YAML routes are read from a
+           bucket that the regulations' Tekton pipeline fills from camel-configs. -->
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>s3</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>apache-client</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.projectlombok</groupId>
+      <artifactId>lombok</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <!-- Same ddm-starter-* set as the platform baseline. Security
+         defaults to platform.security.enabled=false (see application.yaml) since this
+         module has no real Keycloak-backed TokenProvider wired in - PlatformSecurityAutoConfiguration
+         (the default, matchIfMissing=true) needs one and would fail to start otherwise;
+         PermitAllSecurityAutoConfiguration is the safe fallback. The JWT extraction this
+         module actually relies on stays ApplicantContextResolver's own Camel processor,
+         unchanged. -->
+    <dependency>
+      <groupId>com.epam.digital.data.platform</groupId>
+      <artifactId>ddm-starter-audit</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.epam.digital.data.platform</groupId>
+      <artifactId>ddm-starter-logger</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.epam.digital.data.platform</groupId>
+      <artifactId>ddm-starter-actuator</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.epam.digital.data.platform</groupId>
+      <artifactId>ddm-starter-security</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.epam.digital.data.platform</groupId>
+      <artifactId>ddm-starter-error-handler</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

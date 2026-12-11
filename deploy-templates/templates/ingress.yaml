@@ -1,0 +1,33 @@
+{{- if and .Values.ingress.enabled (eq .Values.global.deploymentMode "development") }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "integration-outbound-gateway.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    {{- if not $.Values.global.disableBackendProtocolHttps }}
+    nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
+    nginx.ingress.kubernetes.io/proxy-ssl-verify: "on"
+    nginx.ingress.kubernetes.io/proxy-ssl-secret: "{{ .Release.Namespace }}/istio-gateway-tls"
+    nginx.ingress.kubernetes.io/proxy-ssl-name: "istio-ingressgateway.{{ .Release.Namespace }}.svc.cluster.local"
+    {{- end }}
+  labels:
+    {{- include "integration-outbound-gateway.labels" . | nindent 4 }}
+spec:
+  {{- if .Values.ingress.ingressClassName }}
+  ingressClassName: {{ .Values.ingress.ingressClassName }}
+  {{- end }}
+  rules:
+    - host: {{ printf "%s-%s.%s" .Release.Name .Release.Namespace .Values.dnsWildcard }}
+      http:
+        paths:
+          {{- range .Values.ingress.paths }}
+          - path: {{ . }}
+            pathType: Prefix
+            backend:
+              service:
+                name: istio-ingressgateway
+                port:
+                  number: {{ $.Values.ingress.istioGatewayPort }}
+          {{- end }}
+{{- end }}

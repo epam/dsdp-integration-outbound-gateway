@@ -1,0 +1,16 @@
+apiVersion: v2
+name: integration-outbound-gateway
+description: >
+  Camel routes to external systems (Registries/"MyData" and Services, existing, unchanged). A
+  Registries/"MyData" route may target Data Factory instead -- a per-route authMode/target
+  choice, NOT a third category. Also an internal in-process trigger interface.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/epam/dsdp-integration-outbound-gateway
+sources:
+  - https://github.com/epam/dsdp-integration-outbound-gateway
+maintainers:
+  - name: DEV Team
+keywords:
+  - Java

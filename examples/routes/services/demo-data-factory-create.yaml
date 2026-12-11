@@ -1,0 +1,120 @@
+# =========================
+# Example: writing to Data Factory (registry-rest-api) -- creating a row
+# =========================
+# A service route (its own HTTP entry, like demo-submit):
+#   POST /api/outbound-gateway/services/demo-data-factory-create
+#   X-Access-Token: <access token>
+#   {"visitorId": "<uuid>", "jobTitle": "...", "contactPhone": "...", "preferredDateTime": "2026-12-01T10:00:00"}
+# and reachable in-process as direct:demo-data-factory-create.
+#
+# Writes to Data Factory differ from reads in three ways, all shown below:
+#   1. The entity API:   POST /<table>   (the table name with "_" written "-": demo_request ->
+#      /demo-request); answers 201 {"id": "<uuid>"}. Read one with GET /<table>/<id>, replace with
+#      PUT /<table>/<id>, delete with DELETE /<table>/<id>. Body fields are the columns in camelCase.
+#   2. Mandatory headers on POST / PUT / DELETE (not on /search/**): X-Source-System,
+#      X-Source-Application, X-Source-Business-Process -- missing ones are refused with 400
+#      (and X-Digital-Signature / X-Digital-Signature-Derived too where the registry enforces
+#      signatures). X-Access-Token with a "sub" claim is mandatory everywhere.
+#   3. Never retry a create blindly: a retry after a lost answer would insert twice. The policy
+#      "fast-fail" makes one attempt; the default policy would retry 502/503/504/408/429/424.
+#
+# Only the columns named in the whitelist below reach Data Factory, so a caller cannot set others
+# (e.g. approvalFlag). Data Factory's answer -- 201 with the new id, or its own 4xx -- is passed
+# through unchanged; retryable failures end as a JSON error with the backend's status.
+#
+# Base URL: env DATA_FACTORY_URL; the default is the in-cluster registry-rest-api.
+- route:
+    id: demo-data-factory-create-http
+    from:
+      uri: "platform-http:/api/outbound-gateway/services/demo-data-factory-create?httpMethodRestrict=POST"
+      steps:
+        - to: "direct:demo-data-factory-create"
+
+- route:
+    id: demo-data-factory-create
+    from:
+      uri: direct
+      parameters:
+        name: demo-data-factory-create
+      steps:
+        - log:
+            message: "Start demo-data-factory-create"
+        - setProperty:
+            name: registryKey
+            expression:
+              constant:
+                expression: dataFactoryCreateDemoRequest
+        - setProperty:
+            name: policyName
+            expression:
+              constant:
+                expression: fast-fail
+        - setProperty:
+            name: dataFactoryUrl
+            expression:
+              constant:
+                expression: "{{env:DATA_FACTORY_URL:http://registry-rest-api:8080}}"
+        - setProperty:
+            name: payload
+            expression:
+              groovy:
+                expression: |
+                  import tools.jackson.databind.ObjectMapper
+                  def mapper = exchange.context.registry.findSingleByType(ObjectMapper.class)
+                  def allowed = ["visitorId", "jobTitle", "contactPhone", "preferredDateTime", "questionsAndGoals"]
+                  try {
+                    def text = exchange.getIn().getBody(String.class)
+                    def sent = text ? mapper.readValue(text, Map) : null
+                    return sent == null ? null : sent.findAll { k, v -> k in allowed }
+                  } catch (Exception e) {
+                    return null
+                  }
+        - validate:
+            expression:
+              groovy:
+                expression: |
+                  def p = exchange.getProperty("payload")
+                  return p != null && ["visitorId", "jobTitle", "contactPhone", "preferredDateTime"].every { p[it] }
+        - setBody:
+            expression:
+              groovy:
+                expression: |
+                  import tools.jackson.databind.ObjectMapper
+                  def mapper = exchange.context.registry.findSingleByType(ObjectMapper.class)
+                  return mapper.writeValueAsString(exchange.getProperty("payload"))
+        - setHeader:
+            name: CamelHttpMethod
+            expression:
+              constant:
+                expression: POST
+        - setHeader:
+            name: Content-Type
+            expression:
+              constant:
+                expression: application/json
+        - setHeader:
+            name: X-Source-System
+            expression:
+              constant:
+                expression: integration-outbound-gateway
+        - setHeader:
+            name: X-Source-Application
+            expression:
+              constant:
+                expression: integration-outbound-gateway
+        - setHeader:
+            name: X-Source-Business-Process
+            expression:
+              constant:
+                expression: demo-data-factory-create
+        - setProperty:
+            name: targetUrl
+            expression:
+              simple:
+                expression: "${exchangeProperty.dataFactoryUrl}/demo-request"
+        - to:
+            uri: direct
+            parameters:
+              name: resilient-call
+        - log:
+            message: "Data Factory answered ${header.CamelHttpResponseCode}: ${body}"

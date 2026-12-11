@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.epam.digital.data.platform</groupId>
+    <artifactId>integration-outbound-gateway</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>integration-outbound-gateway-client</artifactId>
+  <packaging>jar</packaging>
+
+  <description>
+    HTTP client for other services that call this gateway's own HTTP surface from outside
+    the process (as opposed to the in-process OutboundRouteInvoker, used by
+    integration-task-dispatcher).
+  </description>
+
+  <dependencies>
+    <!-- No dependency on integration-outbound-gateway-api - IntegrationOutboundGatewayClient
+         mirrors OutboundRouteInvoker's signature by shape only (String, Map<String,Object>),
+         not by importing anything from -api. -->
+    <dependency>
+      <groupId>org.springframework.cloud</groupId>
+      <artifactId>spring-cloud-starter-openfeign</artifactId>
+    </dependency>
+    <!-- Apache HttpClient5 transport for Feign, not the vanilla java.net.HttpURLConnection-based default transport. -->
+    <dependency>
+      <groupId>io.github.openfeign</groupId>
+      <artifactId>feign-hc5</artifactId>
+    </dependency>
+    <!-- jackson3, not jackson2: Spring Boot 4's native JSON stack, not the legacy Jackson 2 compat path. -->
+    <dependency>
+      <groupId>tools.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+    </dependency>
+    <!-- Not pulled transitively by spring-cloud-starter-openfeign alone, since Feign's
+         default Spring encoder/decoder needs an HttpMessageConverters bean, which this
+         normally gets from spring-boot-starter-web on a web app. This client is consumed by
+         integration-task-dispatcher-core, which is NOT a web app (no starter-web), so this
+         module pulls the converter support itself rather than pushing that requirement onto
+         every consumer. -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-http-converter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.wiremock</groupId>
+      <artifactId>wiremock-standalone</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

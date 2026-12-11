@@ -1,0 +1,152 @@
+# =========================
+# Example: reading from Data Factory (registry-rest-api) -- a search condition
+# =========================
+# A registry route: GET /api/outbound-gateway/demo-data-factory-search
+#   X-Access-Token: <the citizen's access token>
+#
+# Data Factory (registry-rest-api) is the registry's own REST API, generated from its data model:
+#   - every search condition is readable at   GET  /search/<search-condition>?<column>=<value>
+#     (or POST /search/<search-condition> with the conditions as a JSON body -- what BPMS does);
+#     the name is the condition's, with "_" written "-" (visitor_full_info -> visitor-full-info).
+#     A condition without paging answers a JSON array, a page-paginated one {"content":[...],...}.
+#     The bare GET /<search-condition> form still answers but is deprecated.
+#   - reads need only X-Access-Token with a "sub" claim; no X-Source-* headers (those are for writes).
+#
+# authMode citizen-passthrough is what makes this a Data Factory call: the gateway forwards the
+# caller's own token as X-Access-Token instead of the system credential used for external
+# registries. The gateway indexes that declaration by route id, so the inline setProperty below
+# must keep exactly that shape. (With a gateway that discards the token this route fails closed.)
+#
+# Data Factory does not scope rows to the caller by itself, so the filter value is taken from the
+# forwarded token's own preferred_username claim and never from a request parameter: a caller can
+# only ever ask for their own row. The condition used here, visitor_full_info, is the one of the
+# dev4 registry's data model (data-model/1.0/createSearchConditions.xml); replace it with yours.
+#
+# The call goes through direct:resilient-call: policy "registry" (short timeout, retries, no
+# circuit breaker) selected with policyName; Data Factory's own 4xx answers are passed through.
+#
+# Base URL: env DATA_FACTORY_URL; the default is the in-cluster registry-rest-api.
+- route:
+    id: demo-data-factory-search
+    from:
+      uri: direct
+      parameters:
+        name: demo-data-factory-search
+      steps:
+        - log:
+            message: "Start demo-data-factory-search (Data Factory, citizen-passthrough)"
+        - setProperty: { name: "authMode", constant: "citizen-passthrough" }
+        - setProperty:
+            name: registryKey
+            expression:
+              constant:
+                expression: visitorFullInfo
+        - setProperty:
+            name: policyName
+            expression:
+              constant:
+                expression: registry
+        - setProperty:
+            name: dataFactoryUrl
+            expression:
+              constant:
+                expression: "{{env:DATA_FACTORY_URL:http://registry-rest-api:8080}}"
+        - setProperty:
+            name: username
+            expression:
+              groovy:
+                expression: |
+                  import tools.jackson.databind.ObjectMapper
+                  def mapper = exchange.context.registry.findSingleByType(ObjectMapper.class)
+
+                  def token = exchange.getIn().getHeader("X-Access-Token", String.class)
+                  def parts = token?.split("\\.")
+                  if (parts == null || parts.length < 2) {
+                    throw new IllegalStateException("my-visitor-profile requires the citizen access token")
+                  }
+                  def claims = mapper.readValue(Base64.getUrlDecoder().decode(parts[1]), Map)
+                  def name = claims?.preferred_username
+                  if (!name) {
+                    throw new IllegalStateException("Access token has no preferred_username claim")
+                  }
+                  return name.toString()
+        - setHeader:
+            name: CamelHttpMethod
+            expression:
+              constant:
+                expression: GET
+        - setProperty:
+            name: targetUrl
+            expression:
+              groovy:
+                expression: |
+                  def user = java.net.URLEncoder.encode(exchange.getProperty("username", String.class), "UTF-8")
+                  return exchange.getProperty("dataFactoryUrl", String.class) +
+                      "/search/visitor-full-info?username=" + user + "&realmTypeCode=CITIZEN"
+        - to:
+            uri: direct
+            parameters:
+              name: resilient-call
+        - convertBodyTo:
+            type: java.lang.String
+        - log:
+            message: "Raw visitor-full-info response: ${body}"
+        - transform:
+            expression:
+              groovy:
+                expression: |
+                  import tools.jackson.databind.ObjectMapper
+                  def mapper = exchange.context.registry.findSingleByType(ObjectMapper.class)
+
+                  // Data Factory refused or failed the call: hand its error body back unchanged
+                  // instead of presenting it as an empty profile.
+                  def httpStatus = exchange.getMessage().getHeader("CamelHttpResponseCode", Integer.class)
+                  if (httpStatus != null && httpStatus >= 400) {
+                    return body
+                  }
+
+                  def asText = { val ->
+                    if (val == null) return null
+                    def s = val.toString()
+                    return (s == "null" || s.isEmpty()) ? null : s
+                  }
+
+                  def formatDate = { val ->
+                    def s = asText(val)
+                    if (s == null) return "—"
+                    def p = s.take(10).split("-")
+                    return p.length == 3 ? p[2] + "." + p[1] + "." + p[0] : s
+                  }
+
+                  // a plain array, or a page object ({content: [...]}) for page-paginated conditions
+                  def parsed = mapper.readValue(body, Object)
+                  def rows = parsed instanceof List ? parsed : (parsed?.content ?: [])
+                  def items = []
+                  rows.each { v ->
+                    items << [
+                      fullName:                   asText(v.fullName),
+                      email:                      asText(v.email),
+                      phone:                      asText(v.phone),
+                      registrationDate:           formatDate(v.registrationDate),
+                      companyName:                asText(v.companyName),
+                      businessRegistrationNumber: asText(v.businessRegistrationNumber),
+                      positionAtCompany:          asText(v.positionAtCompany),
+                      country:                    asText(v.countryName),
+                      city:                       asText(v.city),
+                      street:                     asText(v.street),
+                      houseNumber:                asText(v.houseNumber)
+                    ]
+                  }
+
+                  return mapper.writeValueAsString([
+                    status:      200,
+                    description: "OK",
+                    data: [
+                      username: exchange.getProperty("username", String.class),
+                      items:    items
+                    ],
+                    exception: null
+                  ])
+
+        - log:
+            message: "Mapped visitor profile response: ${body}"

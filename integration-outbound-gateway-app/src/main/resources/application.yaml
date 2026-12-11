@@ -1,0 +1,92 @@
+server:
+  port: 8080
+
+gateway:
+  registry:
+    path: /app/registries
+  services:
+    path: /app/services
+  # Inbound headers a route may see and forward to a backend; every other one is removed at
+  # entry. Must include the headers the gateway itself reads.
+  forwarded-headers:
+    - Content-Type
+    - Content-Length
+    - Accept
+    - x-access-token
+    - applicant-context
+    - x-request-id
+    - CamelHttpMethod
+    - CamelHttpQuery
+    - CamelHttpUrl
+    - CamelHttpCharacterEncoding
+    - CamelPlatformHttpContextPath
+    - b3
+    - routeName
+    - filename
+    - provider-application-id
+
+# Keys match the deployed configuration.
+digital-bridge:
+  credentials:
+    token: ${GATEWAY_BRIDGE_TOKEN:demo-token}
+  proxy:
+    base-url: ${GATEWAY_PROXY_BASE_URL:http://demo-external-system.local}
+  # Policies a route selects with "setProperty policyName"; fields left out inherit the
+  # default policy (built into ResilienceProperties, override under default-policy).
+  resilience:
+    named-policies:
+      # Stable registries: short timeout, no circuit breaker, retries kept.
+      registry:
+        circuit-breaker-enabled: false
+        timeout-duration: 3000ms
+      # Transactional calls: circuit breaker on, fail immediately instead of retrying.
+      fast-fail:
+        retry:
+          enabled: false
+
+# Dependency: this module writes the provider-correlation record; this app is stateless otherwise.
+# Point at the SAME database/collection integration-inbound-gateway-app reads from.
+# mTLS-only, no plaintext/no-cert option. Uses the spring.ssl.bundle.pem +
+# spring.data.<store>.ssl.bundle mechanism for its persistent-service connections (Mongo/Redis
+# respectively). DB_HOST/DB_NAME/DB_USERNAME/DB_PASSWORD/DB_SSL_*_PATH are the
+# same env var names deploy-templates/templates/deployment.yaml wires from the mTLS
+# client-cert Secret.
+spring:
+  ssl:
+    bundle:
+      pem:
+        mongodb:
+          keystore:
+            certificate: ${DB_SSL_CERT_PATH:/opt/mongodb/ssl/client.crt}
+            private-key: ${DB_SSL_KEY_PATH:/opt/mongodb/ssl/client.key}
+          truststore:
+            certificate: ${DB_SSL_CA_PATH:/opt/mongodb/ssl/ca.crt}
+  data:
+    mongodb:
+      host: ${DB_HOST:localhost}
+      database: ${DB_NAME:digital-bridge}
+      username: ${DB_USERNAME:}
+      password: ${DB_PASSWORD:}
+      authentication-database: ${DB_NAME:digital-bridge}
+      ssl:
+        enabled: true
+        bundle: mongodb
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  health:
+    kafka:
+      enabled: false
+
+# ddm-starter-security's default PlatformSecurityAutoConfiguration (matchIfMissing=true)
+# needs a real Keycloak-backed TokenProvider, which this PoC never wires up -- JWT/
+# Applicant-Context extraction stays ApplicantContextResolver's own Camel processor.
+# Disabling here falls back to PermitAllSecurityAutoConfiguration so the starter's other
+# beans (audit/logger/actuator/error-handler) still load without crashing on a missing
+# TokenProvider bean.
+platform:
+  security:
+    enabled: false

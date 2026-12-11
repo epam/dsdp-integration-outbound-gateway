@@ -1,0 +1,54 @@
+# Genuinely generic demo route -- demonstrates the "service" dispatch shape: its own
+# dedicated platform-http: path, POST, not routed through the generic {routeName} dispatcher.
+#
+# Split into two routes so this route is reachable BOTH ways a real service-shaped route
+# needs to be:
+# directly over HTTP (citizen/UI-facing), and via OutboundRouteInvoker.invoke("demo-submit",
+# ctx) from integration-task-dispatcher -- OutboundRouteInvokerImpl dispatches to
+# "direct:" + routeName, so a service-shaped route needs its own direct: consumer alongside
+# its dedicated platform-http: one; today's real production services routes have no such
+# direct: entry, a gap this PoC surfaces but does not change in any real repo.
+#
+# Demonstrates writing the correlation record: a route that calls an external BSP/service and
+# gets back a provider-assigned id
+# extracts it and writes ExternalContextStore here, using applicationId/systemId/fileIds the
+# caller supplied. OutboundRouteInvokerImpl passes ctx as CAMEL HEADERS (requestBodyAndHeaders),
+# not as the "ctx" exchange variable RegistryGatewayRoute's HTTP path uses -- read ctx values
+# via ${header.xxx} in this route, not ${variable.ctx[...]}.
+- route:
+    id: "demo-submit-http"
+    from:
+      uri: "platform-http:/api/outbound-gateway/services/demo-submit?httpMethodRestrict=POST"
+      steps:
+        - log: "demo-submit invoked over HTTP"
+        - to: "direct:demo-submit"
+
+- route:
+    id: "demo-submit"
+    from:
+      uri: "direct:demo-submit"
+      steps:
+        - log: "demo-submit core logic, applicationId=${header.applicationId}, systemId=${header.systemId}"
+        - transform:
+            groovy: |
+              import com.epam.digital.data.platform.gateway.outbound.spi.ExternalContextStore
+
+              def applicationId = exchange.getIn().getHeader("applicationId", String.class)
+              def systemId = exchange.getIn().getHeader("systemId", String.class)
+              def fileIds = exchange.getIn().getHeader("fileIds")
+
+              // demo-only: a real route extracts this from the actual BSP/service response
+              def providerApplicationId = "demo-provider-app-" + java.util.UUID.randomUUID()
+
+              if (applicationId != null) {
+                def ctxStore = exchange.context.registry.findSingleByType(ExternalContextStore.class)
+                ctxStore.setVariable(providerApplicationId, "applicationId", applicationId)
+                if (systemId != null) {
+                  ctxStore.setVariable(providerApplicationId, "systemId", systemId)
+                }
+                if (fileIds != null) {
+                  ctxStore.setVariable(providerApplicationId, "fileIds", fileIds)
+                }
+              }
+
+              return [status: "accepted", route: "demo-submit", providerApplicationId: providerApplicationId]

@@ -1,0 +1,10 @@
+# Genuinely generic demo route -- never AZ content, never shipped to a country.
+# Exercises the registry dispatch path: GET /api/outbound-gateway/demo-echo
+- route:
+    id: "demo-echo"
+    from:
+      uri: "direct:demo-echo"
+      steps:
+        - log: "demo-echo invoked, voen=${variable.ctx[voen]}"
+        - setBody:
+            simple: '{"status":"ok","route":"demo-echo","voen":"${variable.ctx[voen]}"}'

@@ -1,0 +1,209 @@
+global:
+  deploymentMode: null
+  deploymentStrategy: Recreate
+  imagePullSecrets: []
+
+affinity: {}
+
+automountServiceAccountToken: true
+
+clusterName: ""
+
+certificate:
+  kafka:
+    enabled: false
+  mongodb:
+    enabled: false
+  issuerName: ""
+
+config:
+  server:
+    max-http-request-header-size: 32KB
+  # Overrides for digital-bridge.resilience (default-policy / named-policies of the
+  # resilient-call route); the image carries sensible defaults, so this stays empty normally.
+  resilience: {}
+  # Replaces the image's gateway.forwarded-headers allow-list of inbound HTTP headers.
+  forwardedHeaders: []
+  audit:
+    kafka:
+      schemaRegistryUrl: ""
+
+kafka:
+  bootstrapServers: ""  # kafka-cluster-kafka-bootstrap:9093
+  secretName: ""  # [REQUIRED] Secret for kafka integration
+  schemaRegistrySecretName: ""  # [REQUIRED] Secret for kafka schema registry integration
+  ssl:
+    enabled: true
+
+container:
+  extraEnvVars: ""
+  extraVolumeMounts: ""
+  extraVolumes: ""
+  livenessProbe: |
+    httpGet:
+      path: /actuator/health/liveness
+      port: {{ .Values.container.port }}
+      httpHeaders:
+        - name: X-B3-Sampled
+          value: "0"
+    failureThreshold: 1
+    initialDelaySeconds: 180
+    periodSeconds: 20
+    successThreshold: 1
+    timeoutSeconds: 5
+  port: 8080
+  readinessProbe: |
+    httpGet:
+      path: /actuator/health/readiness
+      port: {{ .Values.container.port }}
+      httpHeaders:
+        - name: X-B3-Sampled
+          value: "0"
+    failureThreshold: 30
+    initialDelaySeconds: 30
+    periodSeconds: 10
+    successThreshold: 1
+    timeoutSeconds: 1
+  resources:
+    limits: {}
+    requests: {}
+  securityContext:
+    runAsUser: 1001
+  startupProbe: ""
+
+dnsPolicy: ClusterFirst
+
+dnsWildcard: ""
+
+extraInitContainers: ""
+
+extraTrafficExcludeOutboundPorts: ""
+
+fullnameOverride: ""
+
+image:
+  pullPolicy: IfNotPresent
+  pullSecrets:
+    - regcred
+  repository: integration-outbound-gateway
+  tag: latest
+  digest: ""
+
+# Published on <release>-<namespace>.<dnsWildcard> through the istio ingress gateway -- only these
+# paths; /actuator and the rest of the app stay cluster-internal.
+digitalBridge:
+  credentials:
+    # Secret with key "token": the bridge credentials token, passed as DIGITAL_BRIDGE_TOKEN.
+    secretName: "digital-bridge-credentials"
+  url: ""
+
+# Camel YAML routes are loaded at startup from an S3-compatible bucket (registries/ and
+# services/ prefixes) that the registry-regulations Tekton pipeline fills from the
+# regulations' camel-configs directory -- not from the image and not from a ConfigMap. Empty
+# s3.url = S3 route storage off; the app then falls back to its filesystem route provider.
+s3:
+  # Suffix of the bucket name (<clusterName>-<namespace>-<bucketName>) AND name of the Secret
+  # that holds AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY.
+  bucketName: "camel-configs"
+  bucketNameOverride: ""
+  url: ""  # full S3 URL, e.g. "https://minio.example.com:9000"
+  certificateAuthority:
+    private: false  # true = the endpoint uses a private CA, mounted from the secret below
+    secret:
+      name: ""  # Secret holding the CA certificate (only when private: true)
+      key: "cacert"
+      mountPath: "/etc/x509/s3"
+
+# Published on <release>-<namespace>.<dnsWildcard> through the istio ingress gateway in
+# development mode only -- only these paths; /actuator and the rest of the app stay
+# cluster-internal.
+ingress:
+  enabled: true
+  ingressClassName: ""
+  istioGatewayPort: 443
+  paths:
+    - /api/outbound-gateway
+
+istio:
+  sidecar:
+    enabled: true
+    requestsLimitsEnabled: true
+    resources:
+      limits: {}
+      requests: {}
+
+keycloak:
+  certificatesEndpoint: /protocol/openid-connect/certs
+  url: ""
+  realms:
+    admin: admin
+    mygov-biz: mygov-biz-portal
+
+lifecycleHooks: {}
+
+logLevel: "info"
+
+# Writes the provider-correlation records (ExternalContextStore, direct-to-MongoDB): point at the
+# SAME database integration-inbound-gateway reads them from. mTLS-only -- the app has no
+# plaintext connection, so the client certificate is always mounted.
+mongodb:
+  database: "digital_bridge"
+  # If name not <.Values.clusterName>_<.Release.Namespace>_<.Values.mongodb.database>
+  databaseOverride: ""
+  integrationSecretName: "mongodb-connection-details"
+  appSecretName: "mongodb-app-secrets"
+  # Keys of appSecretName that hold the MongoDB user and password.
+  appSecretKeys:
+    username: digitalBridgeSvcName
+    password: digitalBridgeSvcPass
+  ssl:
+    mountPath: /opt/mongodb/ssl
+
+nameOverride: ""
+
+nodeSelector: {}
+
+podAnnotations: {}
+
+podSecurityContext:
+  fsGroup: 1001
+
+replicas: 1
+
+schedulerName: default-scheduler
+
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: kong
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: bp-settings-service
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: integration-task-dispatcher
+  localDevelopmentIngressFrom:
+    - podSelector:
+        matchLabels:
+          istio: ingressgateway
+  extraIngressFrom: []
+
+service:
+  nodePort: ""
+  port: 8080
+  type: ClusterIP
+
+serviceAccount:
+  create: true
+  name: integration-outbound-gateway
+
+terminationGracePeriodSeconds: 30
+
+tolerations: []
+
+serviceMonitor:
+  enabled: false
+  interval: 15s
+  scrapePath: /actuator/prometheus

@@ -1,0 +1,25 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "integration-outbound-gateway.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "integration-outbound-gateway.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "integration-outbound-gateway.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- if eq .Values.global.deploymentMode "development" }}
+        {{- toYaml (concat .Values.networkPolicy.ingressFrom .Values.networkPolicy.localDevelopmentIngressFrom .Values.networkPolicy.extraIngressFrom) | nindent 8 }}
+        {{- else }}
+        {{- toYaml (concat .Values.networkPolicy.ingressFrom .Values.networkPolicy.extraIngressFrom) | nindent 8 }}
+        {{- end }}
+      ports:
+        - port: {{ .Values.container.port }}
+          protocol: TCP
+{{- end }}

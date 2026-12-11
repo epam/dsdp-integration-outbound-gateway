@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "integration-outbound-gateway.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "integration-outbound-gateway.labels" . | nindent 4 }}
+spec:
+  ports:
+    - name: api
+      {{- if eq .Values.service.type "NodePort" }}
+      nodePort: {{ .Values.service.nodePort }}
+      {{- end }}
+      port: {{ .Values.service.port }}
+      targetPort: {{ .Values.container.port }}
+  selector:
+    {{- include "integration-outbound-gateway.selectorLabels" . | nindent 4 }}
+  type: {{ default "ClusterIP" (.Values.service.type | quote) }}
